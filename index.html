@@ -148,8 +148,8 @@ body[data-analysis-mode="hist"] .toolbar #export{display:none!important}
 <div class="welcome-hero"><div class="welcome-kicker"><span class="welcome-dot"></span> PLATAFORMA DE ANÁLISIS DE GENERACIÓN</div>
 <h2>Análisis de Confiabilidad<br><em>de Centrales de Generación.</em></h2>
 <p>Un solo modelo para proyectar el comportamiento de las centrales y contrastarlo con sus eventos reales. Seleccione cómo desea trabajar.</p>
-<div class="welcome-upload" id="welcomeUploadSlot"><div class="welcome-upload-copy"><i data-lucide="file-spreadsheet"></i><span><strong>Base de movimientos</strong><small>Importe su Excel habitual para comenzar</small></span></div><div id="welcomeUploadAction"></div></div>
-<div class="welcome-help">El archivo se procesa localmente en su navegador. No se envía a servidores externos.</div></div>
+<p style="font-size:14px;line-height:1.5"><strong>Referencia para la clasificación de eventos: Acuerdo CNO 1866.</strong><br>Anexo 3 - Clasificación causas de eventos de generación para el cálculo de los IHs. La clasificación se complementa con Descripción XM y Descripción.</p><div class="welcome-upload" id="welcomeUploadSlot"><div class="welcome-upload-copy"><i data-lucide="file-spreadsheet"></i><span><strong>Base de movimientos</strong><small>Importe su Excel habitual para comenzar</small></span></div><div id="welcomeUploadAction"></div></div>
+<div id="welcomeLoadStatus" role="status" aria-live="polite" style="margin-top:12px;max-width:100%;color:#142b48"></div><div class="welcome-help">El archivo se procesa localmente en su navegador. No se envía a servidores externos.</div></div>
 <details class="sample-ref" id="sampleRefCalculator"><summary><span><span class="sample-ref-title">▦ Referencia de muestra histórica</span><br><span class="sample-ref-caption">Calculadora opcional para consultar antes de importar movimientos</span></span><span class="sample-ref-toggle" aria-hidden="true"></span></summary>
 <div class="sample-ref-form">
 <label>Duración de la misión <span class="sr-help" tabindex="0" role="button" aria-label="Ayuda: Duración de la misión" data-help="Horizonte futuro, en horas, para el que se desea proyectar la confiabilidad. En esta calculadora solo sirve para estimar el rango orientativo; no cambia las misiones del análisis.">?</span><select id="srMission"><option value="4344">Misión 1 · 4.344 h</option><option value="4316">Misión 2 · 4.316 h</option><option value="1">1 hora</option><option value="24">24 horas</option><option value="720">720 horas</option><option value="8760">Un año · 8.760 h</option><option value="custom">Personalizada</option></select></label>
@@ -225,7 +225,7 @@ body[data-analysis-mode="hist"] .toolbar #export{display:none!important}
 const INPUT=["CodigoCC","Centro Costo","Fecha Hora","Fecha fin / corte","Duración","Unidad","Tipo Evento","Subtipo","Sistema","Causa","Disponibilidad","Combustible","O T","Estado OT","Consignación","Usuario","Causa Herope","Descripción XM","Descripción"];
 const EXTRA=["¿Suma exposición?","¿Falla propia?","Clasificación confiabilidad","Criterio / observación","¿Evento cerrado?","¿Entra MTTR?","Recuperación funcional","Estado recuperación","MW recuperación","T. recuperación funcional (h)"];
 const tabs=[["inicio","house","Inicio"],["resumen","layout-dashboard","Resumen ejecutivo"],["movimientos","file-spreadsheet","Movimientos"],["unidades","activity","Confiabilidad unidades"],["poissonU","chart-no-axes-column-increasing","Poisson Unidades"],["rbd","git-branch","Análisis Probabilístico de Fallas – Central ALT_1"],["alternativa","git-compare-arrows","Confiabilidad Cen Alt_2"],["poissonC","chart-column-stacked","Poisson Central"],["histResumen","layout-dashboard","Resumen ejecutivo real"],["histRelUnits","shield-check","Confiabilidad real · Unidades"],["histRelCentral","shield","Confiabilidad real · Central"],["histCentral","git-compare-arrows","Disponibilidad real · Unidades y central"],["histMttr","clock-3","MTTR y Reparabilidad"],["novedades","triangle-alert","Novedades"]];
-let raw=[],current=[],result=null,fileName="",active="resumen",mission=0,mission2=null,resultsByMission={};
+let raw=[],current=[],result=null,fileName="",active="resumen",mission=0,mission2=null,resultsByMission={},loadGeneration=0,clearLoadedDataInternal=null;
 const $=id=>document.getElementById(id),esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=(x,n=2)=>Number.isFinite(x)?x.toLocaleString("es-CO",{minimumFractionDigits:n,maximumFractionDigits:n}):"—";
 const pct=x=>Number.isFinite(x)?fmt(x*100,2)+" %":"—";
@@ -372,56 +372,37 @@ function toNum(v){if(typeof v==="number")return v;if(v==null||v==="")return NaN;
 function kind(s){const x=normalize(s);if(/no programad|no-programad|no programado|no-programado/.test(x))return "No programada";if(/prueba|ensayo/.test(x))return "Pruebas";if(/derrate|degrad|reducc/.test(x))return "Derrateo";if(/reserv/.test(x))return "Reserva";if(/program|mantenimient/.test(x))return "Programada";if(/servicio|operacion|en linea|generando/.test(x))return "Servicio";if(/forzad|falla|dispar|trip/.test(x))return "Forzada";return "Indeterminado"}
 function classEvent(r){
  const k=kind(r["Tipo Evento"]),mw=toNum(r.Disponibilidad);
- const primary=normalize([r["Descripción XM"],r["Descripción"]].filter(Boolean).join(" "));
- const cause=normalize([r["Causa Herope"],r.Causa,r.Sistema,r.Subtipo].filter(Boolean).join(" "));
- // Jerarquia: relato operativo + causa corroborativa; contexto externo y pruebas se resuelven antes de inferir falla por nombres de equipos.
- const externalNetwork=/\b(sdl|stn|str|red externa|lineas? (de )?transmision|lineas? 413|ln ?413|ausencia de tension|oscilacion (de )?(voltaje|tension)|subestacion principal|sistema de distribucion local|sistema de transmision|trabajos sobre sdl)\b/;
- const externalWater=/\b(rio|caudal|bajos? niveles?|embalse|represa|desarenador|creciente|rejillas|captacion|conduccion(es)?|aduccion|recurso hidric|aporte(s)? hidric|hidrolog|rastrillo)\b/;
- const testing=/\b(pruebas?|ensayos?|mantenimiento programado|consignacion|comisionamiento)\b/;
- const ownEquipment=/\b(mipreg|generador|turbina|excitacion|cojinetes?|babbit|babbitt|radiadores?|lubricacion|anillos? rozantes?|rodete|refrigeracion|regulador|rodamientos?|bombas?|proteccion|valvulas?|rotor|estator|sellos?|acople|motor electrico|aceite|enfriamiento|sistema de control)\b/;
- const damage=/\b(falla(s)?|averia(s)?|dan[oa]s?|defecto(s)?|rotura|ruptura|desprendimiento|despendimiento|desprendio|disparo|sobrecalentamiento|fuga|vibracion excesiva|cortocircuito|no arranca|no entra|indisponible por falla)\b/;
- const externalP=externalNetwork.test(primary)||externalWater.test(primary);
- const externalC=externalNetwork.test(cause)||externalWater.test(cause);
- const ownP=ownEquipment.test(primary)&&damage.test(primary);
- const ownC=ownEquipment.test(cause);
- const testP=testing.test(primary);
- // Regla correctivos: inspeccionar descripciones y causas, aun si el movimiento
- // fue codificado como Programada o No programada. Solo aplica con 0 MW.
- const maintenance=(k==="Programada"||k==="No programada");
- const narrative=normalize([r["Descripción XM"],r["Descripción"],r["Causa Herope"],r.Causa,r.Subtipo].filter(Boolean).join(" "));
- const corrective=/\b(correctiv[oa]s?|correccion(?:es)?|corregir|corrig(?:e|en|io|ieron|iendo|ida|ido|idas|idos)|reparaci(?:on|ones)|reparar|reparando|reparado|subsanar|subsanacion|remediar|solucionar|rectificar|arreglar|arreglo|reemplazo por falla|cambio por falla|fuga|averia|rotura|ruptura|dan[oa]s?)\b/.test(narrative);
- const explicitPreventive=/\b(preventiv[oa]s?|predictiv[oa]s?|periodic[oa]s?|rutinari[oa]s?|overhaul|mantenimiento mayor|inspeccion programada)\b/.test(narrative);
- const correctiveMaintenance=maintenance&&mw===0&&corrective;
  let exposure=false,failure=false,cls="",obs="",pending=false;
- if(k==="Servicio"||k==="Reserva"||k==="Derrateo"){
-   exposure=true;cls=k==="Servicio"?"Operación":k;obs="Estado disponible: suma exposición histórica.";
- }else if(correctiveMaintenance){
-   failure=true;cls="Falla propia · mantenimiento correctivo";
-   obs="Clasificación automática por indicio de corrección/reparación en descripción o causa y disponibilidad de 0 MW. Termina el ciclo; revisar en Novedades y confirmar que es una falla funcional propia, no una intervención preventiva, overhaul ni continuación de una falla ya contada.";
-   pending=true;
- }else if(k==="Pruebas"||k==="No programada"){cls=k;obs="Cambio de estado: no constituye por sí solo una falla propia; evaluar disponibilidad y contexto.";
- }else if(k==="Programada"){
-   cls="Mantenimiento programado";obs="No se cuenta como falla propia ni como exposición.";
- }else if(k==="Forzada"){
-   if(ownP && externalP){
-     cls="Forzada por validar";pending=true;obs="PRIORIDAD ALTA: descripción menciona daño propio y causa externa; determinar qué originó la salida.";
-   }else if(ownP && !testP){
-     failure=true;cls="Falla propia";obs="Daño explícito de componente propio de la unidad confirmado en la descripción técnica.";
-   }else if(externalP||externalC){
-     cls="Forzada externa / recurso";obs="Salida asociada a SDL, STN, red externa o recurso/conducción hidráulica; no es falla propia.";
-   }else if(testP && !ownP){
-     cls="Pruebas / intervención sin falla propia";obs="Pruebas sin evidencia de daño de equipo propio; no sumar nueva falla.";
-   }else if(ownP && testP){
-     cls="Forzada por validar";pending=true;obs="PRIORIDAD ALTA: descripción combina prueba con daño de componente; confirmar causa de salida.";
-   }else if(ownC && damage.test(primary)){
-     failure=true;cls="Falla propia";obs="Descripción confirma daño y Causa identifica componente propio de la unidad.";
-   }else if(ownC){
-     cls="Forzada por validar";pending=true;obs="PRIORIDAD ALTA: Causa señala componente propio, pero falta evidencia suficiente de avería en las descripciones.";
-   }else{
-     cls="Forzada por validar";pending=true;obs="PRIORIDAD ALTA: no se identifica origen de salida; revisar Descripción XM, Descripción y Causa.";
-   }
-   if(Number.isFinite(mw)&&mw>0){pending=true;obs+=" Revisar MW disponibles durante salida forzada.";}
- }else{cls="Evento sin clasificar";obs="Tipo de evento no reconocido; revisar.";pending=true;}
+ if(k!=="Forzada"){
+  exposure=["Servicio","Reserva","Derrateo"].includes(k);
+  cls=k==="Servicio"?"Operación":k==="Programada"?"Mantenimiento programado":k;
+  obs="Estado no forzado; no se contabiliza como falla propia.";
+  return {k,exposure,failure,cls,obs,pending,mw};
+ }
+ const cause=normalize(r["Causa Herope"]), text=normalize([r["Descripción XM"],r["Descripción"]].filter(Boolean).join(" "));
+ const catalog=[{"n": 1, "name": "Río", "external": true}, {"n": 2, "name": "Embalse", "external": true}, {"n": 3, "name": "Conducciones", "external": false}, {"n": 4, "name": "Suministro Combustible (T o P)", "external": true}, {"n": 5, "name": "Sistema Propio de Combustible", "external": false}, {"n": 6, "name": "Condensador", "external": false}, {"n": 7, "name": "Caldera o sistema de combustión", "external": false}, {"n": 8, "name": "Turbina", "external": false}, {"n": 9, "name": "Generador", "external": false}, {"n": 10, "name": "Servicios auxiliares", "external": false}, {"n": 11, "name": "Interruptores, transformadores y líneas de conexión de la planta de generación individual", "external": false}, {"n": 12, "name": "STN", "external": true}, {"n": 13, "name": "STR", "external": true}, {"n": 14, "name": "SDL", "external": true}, {"n": 15, "name": "Otros, administrativos, paros", "external": false}, {"n": 16, "name": "Otros no controlables, sabotajes", "external": true}, {"n": 17, "name": "Evento de generación en otra unidad de la planta", "external": true}, {"n": 18, "name": "Mantenimiento programado", "external": false}, {"n": 19, "name": "Racionamiento de Gas Decreto MME", "external": true}, {"n": 20, "name": "Evento de generación en otra unidad del SIN", "external": true}, {"n": 21, "name": "RAG: Rechazo automático de generación", "external": true}, {"n": 22, "name": "Viento", "external": true}, {"n": 23, "name": "Irradiación solar", "external": true}, {"n": 24, "name": "Inversores", "external": false}, {"n": 25, "name": "Conversores", "external": false}, {"n": 26, "name": "Panel", "external": false}, {"n": 27, "name": "Interruptores, transformadores y líneas de conexión de las plantas de generación que comparten activos de conexión", "external": false}, {"n": 28, "name": "RAG: Rechazo automático de generación asociado a máxima capacidad de transporte", "external": false}];
+ const key=v=>normalize(v).replace(/[^a-z0-9]+/g,' ').trim();
+ const aliases={'stn sistema de transmision nacional':'stn','str sistema de transmision regional':'str','sdl sistema de distribucion local':'sdl','suministro combustible t o p':'suministro combustible t o p'};
+ const ck=aliases[key(cause)]||key(cause);
+ const match=catalog.find(c=>key(c.name)===ck);
+ if(!match){cls="Forzada por validar";pending=true;obs="Causa Herope «"+(r["Causa Herope"]||"vacía")+"»: su clasificación no está especificada o no se identifica en el Anexo 3 del Acuerdo CNO 1866. Revise por parte del usuario y confirme la causa y clasificación.";return {k,exposure,failure,cls,obs,pending,mw};}
+ const administrative=/^otros,? administrativos,? paros/;
+ const training=/\b(capacitacion|reentrenamiento|re+induccion|induccion|entrenamiento)\b/;
+ const network=/\b(sdl|stn|str|red externa|ausencia de tension|lineas? de transmision)\b/;
+ const water=/\b(bajo caudal|bajos niveles|caudal insuficiente|creciente|recurso hidrico)\b/;
+ const equipment=/\b(generador|turbina|cojinetes?|rodamientos?|excitacion|escobillas?|regulador|servomotores?|bombas?|inversores?|conversores?|conducciones|bocatoma|rejas|estator|rotor|caldera|condensador)\b/;
+ const damage=/\b(fallas?|danos?|averias?|fuga|rotura|reparacion|cambio|sobretemperatura|sobrecalentamiento|alta temperatura|taponamiento|perdida de presion|disparo)\b/;
+ const internalCause=!match.external,externalCause=match.external;
+ const nonFailure=training.test(text)||/\b(mantenimiento preventivo|mantenimiento programado|pruebas programadas)\b/.test(text);
+ if(nonFailure && !(equipment.test(text)&&damage.test(text))){cls="Intervención sin falla propia";obs="Descripción identifica capacitación o intervención programada sin evidencia de falla técnica.";}
+ else if(administrative.test(cause)||/^mantenimiento programado/.test(cause)){
+  if(equipment.test(text)&&damage.test(text)){failure=true;cls="Falla propia";obs="Descripción identifica falla técnica pese a causa administrativa.";}
+  else {cls="Forzada sin falla propia";obs="Causa administrativa o mantenimiento según CNO 1866; no se identifica falla técnica propia.";}
+ }else if(internalCause){failure=true;cls="Falla propia";obs="Causa Herope interna según Anexo 3 CNO 1866: "+r["Causa Herope"]+". Evento forzado.";}
+ else if(externalCause){cls="Forzada externa / recurso";obs="Causa Herope externa según Anexo 3 CNO 1866: "+r["Causa Herope"]+".";}
+ else if(network.test(text)||water.test(text)){cls="Forzada externa / recurso";obs="Descripción identifica origen externo o recurso hídrico.";}
+ else if(equipment.test(text)&&damage.test(text)){failure=true;cls="Falla propia";obs="Descripción identifica afectación técnica de equipo propio.";}
+ else {cls="Forzada por validar";pending=true;obs="Causa Herope no reconocida y descripción insuficiente para identificar origen.";}
  return {k,exposure,failure,cls,obs,pending,mw};
 }
 function poisson(m){let arr=[],p=Math.exp(-m),sum=0;let limit=Math.min(400,Math.max(0,Math.ceil(m+4*Math.sqrt(m))));for(let k=0;k<=limit;k++){if(k>0)p*=m/k;sum+=p;arr.push({k,p,cum:Math.min(1,sum)})}const quant=q=>{let hit=arr.find(a=>a.cum>=q);if(hit)return hit.k;let x=arr.length-1,pr=arr.at(-1).p,cu=arr.at(-1).cum;while(cu<q&&x<2000){x++;pr*=m/x;cu+=pr}return x};const p90=quant(.9),p95=quant(.95);return {m,sd:Math.sqrt(m),limit,p90,p95,p0:Math.exp(-m),over95:1-(arr.find(x=>x.k===p95)?.cum??1),arr}}
@@ -432,7 +413,7 @@ const NOV_FIELDS={"Duración":"Duración","Fecha":"Fecha Hora","Fecha fin":"Fech
 function noveltyColumn(n){return n.Columna||NOV_FIELDS[n.Tipo]||"Descripción"}
 function excelColumn(i){let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s}
 function noveltyCell(n){
- const col=noveltyColumn(n),idx=INPUT.indexOf(col);
+ const col=noveltyColumn(n),source=raw.find(r=>r._sourceRow===n.Fila),cols=source?._sourcePE17?INPUT.filter(h=>h!=="Fecha fin / corte"&&h!=="Duración"):INPUT,idx=cols.indexOf(col);
  if(idx<0||!Number.isInteger(n.Fila)||n.Fila<2)return "Revisión general";
  return excelColumn(idx)+n.Fila;
 }
@@ -484,7 +465,6 @@ function duplicateGroups(records){
 // Revisión inicial independiente del tiempo de misión: disponible inmediatamente tras cargar.
 function validateOnImport(records){
  const alerts=[],dupes=duplicateGroups(records);
- const unitPattern=/^(?:unidad\s+(?:generadora\s+)?[a-z]*\d+[a-z]*(?:\s+.+)?|u\s*[-_]?\s*\d+[a-z]*(?:\s+.+)?)$/i;
  for(const [i,r] of records.entries()){
   const row=Number.isInteger(r._sourceRow)?r._sourceRow:i+2;
   const unit=String(r.Unidad??'').trim(),label=unit||'Sin identificar';
@@ -493,21 +473,15 @@ function validateOnImport(records){
   if(!String(r.CodigoCC??'').trim())add('CodigoCC','PRIORIDAD ALTA · Código faltante','Falta el código de identificación del movimiento; complete o confirme el dato en el archivo fuente.');
   if(!String(r['Centro Costo']??'').trim())add('Centro Costo','PRIORIDAD ALTA · Central faltante','Falta la central necesaria para asignar el movimiento.');
   if(!unit)add('Unidad','PRIORIDAD ALTA · Unidad faltante','Falta la unidad, indispensable para separar movimientos y calcular indicadores.');
-  else if(!unitPattern.test(unit))add('Unidad','PRIORIDAD ALTA · Unidad por validar','Identificador de unidad no reconocido; compruebe escritura y consistencia con los demás movimientos.');
   if(!validExcelDate(r['Fecha Hora']))add('Fecha Hora','PRIORIDAD ALTA · Fecha inicial inválida','Complete o corrija la fecha inicial necesaria para ordenar eventos y calcular tiempos.');
   if(r['Fecha fin / corte']!==''&&r['Fecha fin / corte']!=null&&!validExcelDate(r['Fecha fin / corte']))add('Fecha fin / corte','PRIORIDAD ALTA · Fecha final inválida','La fecha final informada no es válida.');
   if(!validDuration(r['Duración']))add('Duración','PRIORIDAD ALTA · Duración incompleta','Falta la duración o no es un número no negativo válido.');
   else if(toNum(r['Duración'])>8760)add('Duración','PRIORIDAD ALTA · Duración inconsistente',`La duración registrada (${String(r['Duración'])} h) supera 8.760 horas (un año). Verifique la unidad de medida, la fecha de inicio y el dato original antes de utilizarlo en los cálculos.`);
   else if(toNum(r['Duración'])>720)add('Duración','Duración elevada',`La duración registrada (${String(r['Duración'])} h) supera 720 horas. Verifique que sea un evento continuo.`);
   const k=normalize(r['Tipo Evento']);
-  if(!['forzada','servicio','reserva','derrateo','pruebas','programada','no programada'].includes(k))add('Tipo Evento','PRIORIDAD ALTA · Tipo de evento inválido','Tipo de evento faltante o no reconocido; impide clasificar correctamente el movimiento.');
+  if(kind(r["Tipo Evento"])==="Indeterminado")add('Tipo Evento','PRIORIDAD ALTA · Tipo de evento inválido','Tipo de evento faltante o no reconocido; impide clasificar correctamente el movimiento.');
   if(!Number.isFinite(toNum(r.Disponibilidad)))add('Disponibilidad','PRIORIDAD ALTA · Disponibilidad incompleta','Falta la disponibilidad numérica (MW), indispensable para evaluar exposición, recuperación y condiciones de operación.');
-  if(!String(r['Descripción XM']??'').trim()&&!String(r['Descripción']??'').trim()&&!String(r['Causa Herope']??'').trim()&&!String(r.Causa??'').trim())add('Descripción XM','PRIORIDAD ALTA · Sustento técnico faltante','No hay descripción ni causa del movimiento para sustentar la clasificación de confiabilidad. Complete al menos una descripción o causa verificable.');
-  const classified=classEvent(r);
-  if(classified.failure&&(classified.k==='Programada'||classified.k==='No programada')){
-   const col=String(r['Descripción XM']??'').trim()?'Descripción XM':String(r['Descripción']??'').trim()?'Descripción':'Causa';
-   add(col,'REVISAR · Mantenimiento correctivo reclasificado como falla propia',`Movimiento ${classified.k} con 0 MW y descripción/causa de corrección o reparación. Se clasificó automáticamente como FALLA PROPIA y se incluye en el número de fallas, tasa λ y análisis histórico. Confirmar que fue falla funcional propia y que no duplica una forzada anterior; si corresponde a intervención preventiva, periódica u overhaul, corregir la descripción o la clasificación en el archivo fuente. Texto: ${String(r['Descripción XM']||r['Descripción']||r.Causa||'').slice(0,240)}`);
-  }
+
  }
  return alerts;
 }
@@ -534,25 +508,21 @@ function calculate(records,t){let notices=preparePEMovements(records),groups=new
  }
  const unitName=String(r.Unidad??'').trim();
  if(!unitName)notices.push(mkN('Sin identificar',r._row,'PRIORIDAD ALTA · Unidad faltante','La unidad es obligatoria para separar cronologías, calcular exposición, fallas, MTTR y confiabilidad. Complete el identificador de la unidad.','Unidad'));
- else if(!/^unidad\s+(?:generadora\s+)?(?:[a-z]*\d+[a-z]*|[a-z]+\s*\d+)(?:\s+.+)?$/i.test(unitName)&&!/^u\s*[-_]?\s*\d+[a-z]*(?:\s+.+)?$/i.test(unitName)){
-  notices.push(mkN(unitName,r._row,'PRIORIDAD ALTA · Unidad por validar','El identificador de unidad no sigue un formato reconocible (por ejemplo, UNIDAD GENERADORA 3 PL o U3). Verifique la escritura y unifique el nombre con los demás registros de la misma unidad; una variante podría separar indebidamente sus cálculos.','Unidad'));
- }
  if(!String(record['Centro Costo']??'').trim())notices.push(mkN(unitName||'Sin identificar',r._row,'PRIORIDAD ALTA · Central faltante','Centro Costo es necesario para asignar el movimiento a una central. Complete este campo.','Centro Costo'));
  if(['Servicio','Reserva','Derrateo','Pruebas'].includes(r._c.k)&&!Number.isFinite(toNum(record.Disponibilidad)))notices.push(mkN(unitName||'Sin identificar',r._row,'PRIORIDAD ALTA · Disponibilidad incompleta','Falta un valor numérico de Disponibilidad para comprobar exposición o recuperación funcional. Registre el dato en MW.','Disponibilidad'));
  if(r._c.k==='Pruebas'&&Number.isFinite(toNum(record.Disponibilidad))&&toNum(record.Disponibilidad)<0)notices.push(mkN(unitName||'Sin identificar',r._row,'Disponibilidad inválida','La disponibilidad en Pruebas es negativa; no puede utilizarse para determinar recuperación funcional.','Disponibilidad'));
  if(r._c.k==="Indeterminado")notices.push(mkN(r.Unidad,r._row,"Tipo Evento","Tipo de evento vacío o no reconocido. Utilice uno de los estados: Forzada, Derrateo, Reserva, Pruebas, Programada, No programada o Servicio.","Tipo Evento"));
  // Toda clasificación marcada «Por validar» en Movimientos debe tener su contraparte en Novedades.
- if(r._c.pending && r._c.k==="Forzada"){
+ if(r._c.k==="Forzada" && r._c.cls==="Forzada por validar" && r._c.pending){
    const descXM=String(record["Descripción XM"]??"").trim();
-   const desc=String(record["Descripción"]??"").trim();
-   const reviewCol=descXM?"Descripción XM":desc?"Descripción":"Descripción XM";
+   const reviewCol="Causa Herope";
    const reason=r._c.cls==="Forzada por validar"
      ?"No se pudo determinar con certeza si la salida forzada corresponde a una falla propia. Revise la descripción técnica y confirme la clasificación del evento."
      :"La clasificación requiere confirmación: "+r._c.obs+" Revise el registro y ajuste la descripción si es necesario.";
-   notices.push(mkN(r.Unidad,r._row,"PRIORIDAD ALTA · Clasificación pendiente",reason,reviewCol));
+   notices.push(mkN(r.Unidad,r._row,"PRIORIDAD ALTA · Clasificación pendiente",r._c.obs+" Fecha inicial: "+dateText(new Date(r._start))+". Texto XM: "+descXM,reviewCol));
  }
 
- const u=String(r.Unidad??"").trim()||"Unidad no identificada";if(!groups.has(u))groups.set(u,[]);groups.get(u).push(r)
+ const u=unitIdentity(r.Unidad);if(!groups.has(u))groups.set(u,[]);groups.get(u).push(r)
 }
 // Un cambio de unidad en el orden de origen es un límite de bloque, no una anomalía.
 // Los avisos derivados únicamente de alcanzar ese límite no se emiten; los cálculos
@@ -561,32 +531,34 @@ const sourceRows=[...groups.values()].flat().sort((a,b)=>a._row-b._row);
 const boundaryToOtherUnit=new Set();
 for(let j=0;j<sourceRows.length-1;j++){
  const a=sourceRows[j],b=sourceRows[j+1];
- if(String(a.Unidad??'').trim()!==String(b.Unidad??'').trim())boundaryToOtherUnit.add(a._row);
+ if(!sameMovementUnit(a,b))boundaryToOtherUnit.add(a._row);
 }
 let units=[],analysed=[];const cutoff=Date.now();for(const [name,events] of groups){events.sort((a,b)=>a._start-b._start);let exposure=0,failures=0,repair=[],closed=0,open=0,states={Servicio:0,Reserva:0,Derrateo:0},cap=[];for(let i=0;i<events.length;i++){
  const r=events[i],c=r._c;
  // Cada unidad posee una línea temporal independiente. Nunca utilizar el evento de otra unidad para cerrar, extender o recuperar esta unidad.
  // Cierre operativo: primer movimiento posterior con estado diferente y reconocido, en la misma unidad.
- const nextState=c.k==="Forzada"?events.slice(i+1).find(x=>String(x.Unidad??"").trim()===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&["Servicio","Derrateo","Reserva","Pruebas","Programada","No programada"].includes(x._c.k)):null;
+ const nextState=c.k==="Forzada"?events.slice(i+1).find(x=>unitIdentity(x.Unidad)===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&["Servicio","Derrateo","Reserva","Pruebas","Programada","No programada"].includes(x._c.k)):null;
  r._forcedEnd=nextState?nextState._start:null;
  r._forcedEndKind=nextState?nextState._c.k:"";
  r._effectiveEnd=c.k==="Forzada"&&nextState?nextState._start:r._end;
  r._effectiveDuration=c.k==="Forzada"&&nextState&&Number.isFinite(r._start)?Math.max(0,(nextState._start-r._start)/3600000):r._duration;
  // Cierre general de todos los estados: fecha fin válida o cambio posterior a estado distinto. La búsqueda es exclusivamente dentro de esta unidad.
  // El corte actual para eventos abiertos es provisional y no acredita recuperación funcional.
- const nextDifferent=events.slice(i+1).find(x=>String(x.Unidad??"").trim()===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&x._c.k!=="Indeterminado"&&x._c.k!==c.k);
+ const nextDifferent=events.slice(i+1).find(x=>unitIdentity(x.Unidad)===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&x._c.k!=="Indeterminado"&&x._c.k!==c.k);
  const hasValidEnd=Number.isFinite(r._end)&&Number.isFinite(r._start)&&r._end>=r._start;
  const hasTransition=Boolean(nextDifferent);
+ const nextSegment=events[i+1];
+ const sameStateNext=nextSegment&&nextSegment._c.k===c.k&&Number.isFinite(nextSegment._start)&&nextSegment._start>r._start;
  // Una Forzada sin movimiento posterior de cambio de estado permanece abierta,
  // incluso si el archivo trae una fecha fin/corte: esta es solo fecha de corte.
  const forcedWithoutTransition=c.k==="Forzada"&&!hasTransition;
  r._eventClosed=forcedWithoutTransition?false:(hasValidEnd||hasTransition);
- r._eventEnd=forcedWithoutTransition?cutoff:hasTransition?nextDifferent._start:hasValidEnd?r._end:cutoff;
+ r._eventEnd=sameStateNext?nextSegment._start:forcedWithoutTransition?cutoff:hasTransition?nextDifferent._start:hasValidEnd?r._end:cutoff;
  r._eventEndProvisional=!r._eventClosed;
- if(!r._eventClosed&&!boundaryToOtherUnit.has(r._row)){
+ if(!r._eventClosed&&!sameStateNext&&!boundaryToOtherUnit.has(r._row)){
    notices.push(mkN(r.Unidad,r._row,"PRIORIDAD ALTA · Evento abierto",`No se encontró un cambio posterior de estado para esta unidad. El evento permanece abierto. La fecha fin/corte previa no acredita por sí sola el cierre de una Forzada. Se utiliza temporalmente la fecha actual ${dateText(new Date(cutoff))} como corte; el evento continúa abierto.`,"Fecha fin / corte"));
  }
- if(hasTransition&&hasValidEnd&&!boundaryToOtherUnit.has(r._row)&&c.k!=="Forzada"&&Math.abs(r._end-nextDifferent._start)>60000){
+ if(!sameStateNext&&hasTransition&&hasValidEnd&&!boundaryToOtherUnit.has(r._row)&&c.k!=="Forzada"&&Math.abs(r._end-nextDifferent._start)>60000){
    notices.push(mkN(r.Unidad,r._row,"Cierre vs. cambio de estado",`La fecha de fin registrada (${dateText(new Date(r._end))}) difiere del inicio del siguiente estado ${nextDifferent._c.k} (${dateText(new Date(nextDifferent._start))}). Se utiliza el cambio de estado como cierre operativo; revise el dato.`,"Fecha fin / corte"));
  }
  if(c.k!=="Forzada"){
@@ -601,12 +573,13 @@ let units=[],analysed=[];const cutoff=Date.now();for(const [name,events] of grou
   if(false&&!nextState)notices.push(mkN(r.Unidad,r._row,"Forzada sin cambio de estado","No se encontró un estado posterior reconocido para cerrar la Forzada. Revise la continuidad del movimiento.","Tipo Evento"));
   if(false&&nextState&&(!Number.isFinite(r._end)||Math.abs(r._end-nextState._start)>60000))notices.push(mkN(r.Unidad,r._row,"Fin de Forzada vs. movimiento siguiente",`El estado Forzada termina el ${dateText(new Date(nextState._start))} al comenzar ${nextState._c.k}. Se usa ese instante en los cálculos; revise la fecha de fin del movimiento original.`,"Fecha fin / corte"));
  }
+ if(sameStateNext&&c.k==="Forzada"){r._effectiveEnd=nextSegment._start;r._effectiveDuration=(nextSegment._start-r._start)/3600000;}
  if(c.exposure){exposure+=r._effectiveDuration;states[c.k]=(states[c.k]||0)+r._effectiveDuration;if(Number.isFinite(c.mw)&&c.mw>0)cap.push(c.mw)}
  if(c.failure){
   failures++;
   // MTTR de recuperacion: Servicio, Derrateo y Reserva detienen; Pruebas solo si disponibilidad MW > 0. Forzada, Programada y No programada no detienen.
   // Programada y No programada son estados intermedios: NO interrumpen el tiempo de reparación.
-  const recovery=events.slice(i+1).find(x=>String(x.Unidad??"").trim()===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&(["Servicio","Derrateo","Reserva"].includes(x._c.k)||(x._c.k==="Pruebas"&&Number.isFinite(x._c.mw)&&x._c.mw>0)));
+  const recovery=events.slice(i+1).find(x=>unitIdentity(x.Unidad)===name&&Number.isFinite(x._start)&&Number.isFinite(r._start)&&x._start>r._start&&(["Servicio","Derrateo","Reserva"].includes(x._c.k)||(x._c.k==="Pruebas"&&Number.isFinite(x._c.mw)&&x._c.mw>0)));
   const until=recovery?recovery._start:cutoff;
   const h=Number.isFinite(r._start)?Math.max(0,(until-r._start)/3600000):NaN;
   // La falla abierta entra al seguimiento del MTTR con horas provisionales hasta el corte actual.
@@ -614,7 +587,7 @@ let units=[],analysed=[];const cutoff=Date.now();for(const [name,events] of grou
   if(recovery){closed++;r._rec=recovery._start;r._recKind=recovery._c.k;r._recMW=Number.isFinite(recovery._c.mw)?recovery._c.mw:"";r._recH=h}
   else{
    open++;r._rec=null;r._recKind="Abierto · corte provisional";r._recMW="";r._recH=h;
-   if(!boundaryToOtherUnit.has(r._row))notices.push(mkN(r.Unidad,r._row,"PRIORIDAD ALTA · MTTR abierto",`No existe un movimiento posterior de Servicio, Derrateo, Reserva o Pruebas con disponibilidad mayor que cero. La falla continúa sumando ${Number.isFinite(h)?fmt(h):"—"} horas al MTTR provisional hasta ${dateText(new Date(cutoff))}. Los estados Forzada, Programada, No programada y Pruebas con disponibilidad cero no detienen este tiempo.`,"Fecha fin / corte"));
+   if(!sameStateNext&&!boundaryToOtherUnit.has(r._row))notices.push(mkN(r.Unidad,r._row,"PRIORIDAD ALTA · MTTR abierto",`No existe un movimiento posterior de Servicio, Derrateo, Reserva o Pruebas con disponibilidad mayor que cero. La falla continúa sumando ${Number.isFinite(h)?fmt(h):"—"} horas al MTTR provisional hasta ${dateText(new Date(cutoff))}. Los estados Forzada, Programada, No programada y Pruebas con disponibilidad cero no detienen este tiempo.`,"Fecha fin / corte"));
   }
  }
  // X: cierre del evento operativo Forzada; Y: entrada al MTTR, solo con recuperación funcional.
@@ -622,7 +595,7 @@ let units=[],analysed=[];const cutoff=Date.now();for(const [name,events] of grou
  const recovered=c.failure&&Boolean(r._rec);
  r._derived=[c.exposure?"Sí":"No",c.failure?"Sí":c.k==="Forzada"&&c.pending?"Por validar":"No",c.cls,c.obs,r._eventClosed?"Sí":"No",c.failure?"Sí":"No",r._rec?dateText(new Date(r._rec)):"",r._recKind||"",r._recMW??"",Number.isFinite(r._recH)?r._recH:""];
  // Mantener las correcciones manuales de las diez columnas de análisis.
- if(r._manualDerived){for(const [key,value] of Object.entries(r._manualDerived)){const i=EXTRA.indexOf(key);if(i>=0)r._derived[i]=value;}}
+ if(r._manualDerived){for(const [key,value] of Object.entries(r._manualDerived)){const i=EXTRA.indexOf(key);if(i>=4 && i!==5)r._derived[i]=value;}}
  analysed.push(r);
 }
 const repairClosedSum=events.filter(r=>r._c?.failure&&Number.isFinite(r._rec)&&Number.isFinite(r._recH)).reduce((sum,r)=>sum+r._recH,0);const lambda=exposure>0?failures/exposure:NaN,mttr=repair.length?repair.reduce((a,b)=>a+b,0)/repair.length:NaN,mu=mttr>0?1/mttr:NaN,availability=Number.isFinite(lambda)&&Number.isFinite(mu)?mu/(lambda+mu):NaN;const maxMW=cap.length?Math.max(...cap):NaN;units.push({name,totalEvents:events.length,exposure,failures,repairClosedSum,lambda,mtbf:lambda>0?1/lambda:lambda===0?Infinity:NaN,R:Number.isFinite(lambda)?Math.exp(-lambda*t):NaN,mttr,mu,availability,Q:Number.isFinite(availability)?1-availability:NaN,closed,open,repair,states,capacity:maxMW})}
@@ -722,7 +695,7 @@ function renderMov(){if(!result)return;const f=$("eventFilter").value;let data=s
  const state=headerFilters.movimientos,visible=data.filter((r,i)=>headers.every((_,j)=>!state[j]||String(rows[i][j]??"")===state[j]));
  const head=headers.map((h,i)=>{const choices=[...new Set(rows.map(x=>String(x[i]??"")))].sort((a,b)=>a.localeCompare(b,"es",{numeric:true}));return `<th><div class="filter-heading">${esc(h)}</div>${i===headers.length-1?"":`<select class="column-filter" data-filter-target="movimientos" data-filter-index="${i}" aria-label="Filtrar ${esc(h)}"><option value="">Todos</option>${choices.map(v=>`<option value="${esc(v)}" ${state[i]===v?"selected":""}>${esc(v||"(Vacío)")}</option>`).join("")}</select>`}</th>`}).join("");
  const sourceOrdered=sortMovementRecords([...result.analysed]);
- const boundaryRows=new Set(sourceOrdered.filter((r,i)=>i>0&&String(r.Unidad??'').trim()!==String(sourceOrdered[i-1].Unidad??'').trim()).map(r=>r._row));
+ const boundaryRows=new Set(sourceOrdered.filter((r,i)=>i>0&&!sameMovementUnit(r,sourceOrdered[i-1])).map(r=>r._row));
  const duplicateRows=duplicateGroups(raw);
  const body=visible.slice(0,120).map(r=>`<tr class="${duplicateRows.has(r._row)?'duplicate-event ':''}${boundaryRows.has(r._row)?'unit-boundary':''}" data-source-row="${r._row}">${INPUT.map(k=>{const val=pendingMovEdits.get(r._row)?.[k]??r[k];return `<td><input class="mov-edit" data-col="${esc(k)}" value="${esc(k==='Fecha Hora'||k==='Fecha fin / corte'?dateText(val):movementNumericDisplay(k,val))}" aria-label="Editar ${esc(k)}"></td>`}).join("")}${r._derived.map((v,i)=>{const val=pendingMovEdits.get(r._row)?.[EXTRA[i]]??v;return `<td><input class="mov-edit" data-col="${esc(EXTRA[i])}" value="${esc(i===6?dateText(val):movementDerivedDisplay(i,val))}" aria-label="Editar ${esc(EXTRA[i])}" title="Campo de análisis editable"></td>`}).join("")}<td><button type="button" class="mov-delete" data-delete-row="${r._row}" title="Eliminar registro">Eliminar</button></td></tr>`).join("");
  $("movtable").innerHTML=`<div class="header-filter-tools"><span>${visible.length} de ${data.length} registros</span><button type="button" class="btn clear-column-filters" data-clear-target="movimientos">Limpiar filtros</button></div><div class="tablewrap scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${visible.length>120?`<p class="small">Mostrando 120 de ${visible.length} movimientos filtrados. Use los filtros para localizar otros registros.</p>`:""}`;
@@ -735,19 +708,23 @@ function activate(id){active=id;$("template").style.display=active==="resumen"?"
 $("nav").innerHTML=tabs.map(([id,ic,name])=>`<button class="nav ${id==="resumen"?"active":""}" data-id="${id}"><i data-lucide="${ic}"></i><span>${esc(name)}</span></button>`).join("");document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>activate(b.dataset.id));$("eventFilter").onchange=renderMov;
 function refreshIcons(){if(window.lucide?.createIcons)window.lucide.createIcons()}
 refreshIcons();
-function setStatus(msg,type=""){ $("status").innerHTML=`<div class="notice ${type}">${esc(msg)}</div>`}
+function setStatus(msg,type=""){ const html=`<div class="notice ${type}">${esc(msg)}</div>`; $("status").innerHTML=html; $("welcomeLoadStatus").innerHTML=html; }
 // V71 · Importación PE: 17 o 19 columnas, orden por unidad y fecha, cierres auditables.
-function unitSortKey(v){const s=normalize(v);const m=s.match(/(?:unidad\s+(?:generadora\s+)?|^u\s*[-_]?)(\d+)/);return m?Number(m[1]):Number.MAX_SAFE_INTEGER}
-function sortMovementRecords(rows){return rows.sort((a,b)=>{const an=unitSortKey(a.Unidad),bn=unitSortKey(b.Unidad);if(an!==bn)return an-bn;const names=String(a.Unidad??'').localeCompare(String(b.Unidad??''),'es',{numeric:true,sensitivity:'base'});if(names)return names;const ad=dateNum(a['Fecha Hora']),bd=dateNum(b['Fecha Hora']);if(Number.isFinite(ad)&&Number.isFinite(bd)&&ad!==bd)return ad-bd;if(Number.isFinite(ad)!==Number.isFinite(bd))return Number.isFinite(ad)?-1:1;return (a._sourceRow??a._row??0)-(b._sourceRow??b._row??0)})}
+function unitNumber(v){const s=normalize(v);const matches=[...s.matchAll(/(?:^|[^a-z0-9])(?:unidad(?:\s+generadora)?|generador(?:a)?|grupo|turbina|u|g)\s*[-_#.:]*\s*0*(\d+)(?=$|[^0-9])/g)].map(m=>Number(m[1]));if(matches.length)return new Set(matches).size===1?matches[0]:null;const nums=s.match(/\d+/g);return nums&&nums.length===1?Number(nums[0]):null}
+function unitIdentity(v){const n=unitNumber(v);return n===null?(String(v??'').trim()||'Unidad no identificada'):'U'+n}
+function sameMovementUnit(a,b){return String(a['Centro Costo']??'').trim()===String(b['Centro Costo']??'').trim()&&unitIdentity(a.Unidad)===unitIdentity(b.Unidad)}
+function unitSortKey(v){return unitNumber(v)??Number.MAX_SAFE_INTEGER}
+function sortMovementRecords(rows){return rows.sort((a,b)=>{const an=unitSortKey(a.Unidad),bn=unitSortKey(b.Unidad);if(an!==bn)return an-bn;const cc=String(a['Centro Costo']??'').trim().localeCompare(String(b['Centro Costo']??'').trim(),'es');if(cc)return cc;const names=unitIdentity(a.Unidad).localeCompare(unitIdentity(b.Unidad),'es',{numeric:true,sensitivity:'base'});if(names)return names;const ad=dateNum(a['Fecha Hora']),bd=dateNum(b['Fecha Hora']);if(Number.isFinite(ad)&&Number.isFinite(bd)&&ad!==bd)return ad-bd;if(Number.isFinite(ad)!==Number.isFinite(bd))return Number.isFinite(ad)?-1:1;return (a._sourceRow??a._row??0)-(b._sourceRow??b._row??0)})}
 function preparePEMovements(records,now=Date.now()){
  sortMovementRecords(records);
  const notes=[];
  for(let i=0;i<records.length;i++){
   const r=records[i],next=records[i+1],unit=String(r.Unidad??'').trim(),start=dateNum(r['Fecha Hora']);
-  const nextStart=next&&String(next.Unidad??'').trim()===unit?dateNum(next['Fecha Hora']):NaN;
+  const nextStart=next&&sameMovementUnit(r,next)?dateNum(next['Fecha Hora']):NaN;
   const hasNext=Number.isFinite(nextStart)&&Number.isFinite(start)&&nextStart>=start;
+  if(hasNext&&nextStart===start)notes.push(mkN(unit,r._sourceRow,"PRIORIDAD ALTA · Fecha simultánea","Dos movimientos de la misma unidad tienen idéntica fecha y hora inicial. Verifique la cronología.","Fecha Hora"));
   const isAuto=Boolean(r._peAuto17);
-  const last=!next||String(next.Unidad??'').trim()!==unit;
+  const last=!next||!sameMovementUnit(r,next);
   const row=r._sourceRow;
   if(isAuto){
    const end=hasNext?nextStart:last?now:NaN;
@@ -777,11 +754,11 @@ function loadRows(rows){
  if(missing.length)throw Error(`El Excel no tiene todas las columnas obligatorias. Faltan ${missing.length}: ${missing.join(" · ")}. Descargue la plantilla de movimientos para verificar el formato.`);
  const duplicates=INPUT.filter(h=>matches(h).length>1);
  if(duplicates.length)throw Error("Hay encabezados obligatorios duplicados: "+duplicates.join(", ")+". Corrija el archivo antes de analizarlo.");
- const unexpected=heads.filter(h=>![...INPUT,...EXTRA].some(allowed=>normalize(allowed)===normalize(h)));
+ const unexpected=heads.filter(h=>![...INPUT,...EXTRA,"Unidad identificada"].some(allowed=>normalize(allowed)===normalize(h)));
  if(unexpected.length)throw Error(`El archivo contiene ${unexpected.length} columna(s) adicional(es) no permitida(s): ${unexpected.map(h=>"«"+h+"»").join(" · ")}. Elimine estas columnas del Excel y vuelva a cargar el archivo para continuar. Solo se aceptan las 19 columnas originales y las 10 columnas de análisis definidas en la plantilla.`);
  const extraPresent=EXTRA.filter(h=>matches(h).length>0);
  // Si existen las diez columnas derivadas, conservarlas como correcciones editables del usuario.
- pendingMovEdits.clear();pendingMovDeletes.clear();raw=rows.map((r,i)=>({...Object.fromEntries(INPUT.map(h=>[h,matches(h).length?r[matches(h)[0]]??"":""])),_peAuto17:pe17,_sourceRow:Number.isInteger(r.__rowNum__)?r.__rowNum__+1:i+2,...(extraPresent.length===EXTRA.length?{_manualDerived:Object.fromEntries(EXTRA.map(h=>[h,r[matches(h)[0]]??""]))}:{})}));
+ pendingMovEdits.clear();pendingMovDeletes.clear();raw=rows.map((r,i)=>({...Object.fromEntries(INPUT.map(h=>[h,matches(h).length?r[matches(h)[0]]??"":""])),_peAuto17:pe17,_sourceRow:Number.isInteger(r.__rowNum__)?r.__rowNum__+1:i+2,_sourcePE17:pe17}));
  const peNotes=preparePEMovements(raw);
  const names=[...new Set(raw.map(r=>String(r["Centro Costo"]??"").trim()).filter(Boolean))].sort();
  if(!names.length)throw Error("No hay nombres válidos en la columna Centro Costo.");
@@ -817,7 +794,7 @@ $("template").onclick=()=>{
  XLSX.writeFile(book,"Plantilla_PE_Movimientos_Generadores.xlsx");
 };
 
-$("file").onchange=async e=>{let f=e.target.files?.[0];if(!f)return;fileName=f.name;try{let rows;if(f.name.toLowerCase().endsWith(".csv")){const txt=await f.text();if(typeof XLSX!=="undefined"){const book=XLSX.read(txt,{type:"string",raw:true});rows=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:"",raw:true})}else throw Error("La librería de lectura de Excel no está disponible. Conecte a internet y vuelva a abrir el HTML.")}else{if(typeof XLSX==="undefined")throw Error("No se pudo cargar el lector XLSX. Abra el HTML con conexión a internet.");const buf=await f.arrayBuffer();const book=XLSX.read(buf,{type:"array",cellDates:false});const sheet=book.Sheets[book.SheetNames[0]];rows=XLSX.utils.sheet_to_json(sheet,{defval:"",raw:true})}loadRows(rows);result=null;$("export").disabled=true}catch(err){setStatus(err.message,"danger")}};
+$("file").onchange=async e=>{let f=e.target.files?.[0];if(!f)return;const generation=++loadGeneration;try{let rows;if(f.name.toLowerCase().endsWith(".csv")){const txt=await f.text();if(typeof XLSX!=="undefined"){const book=XLSX.read(txt,{type:"string",raw:true});rows=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:"",raw:true})}else throw Error("La librería de lectura de Excel no está disponible. Conecte a internet y vuelva a abrir el HTML.")}else{if(typeof XLSX==="undefined")throw Error("No se pudo cargar el lector XLSX. Abra el HTML con conexión a internet.");const buf=await f.arrayBuffer();const book=XLSX.read(buf,{type:"array",cellDates:false});const sheet=book.Sheets[book.SheetNames[0]];rows=XLSX.utils.sheet_to_json(sheet,{defval:"",raw:true})}if(generation!==loadGeneration)return;clearLoadedDataInternal(false);fileName=f.name;loadRows(rows);result=null;$("export").disabled=true}catch(err){if(generation===loadGeneration)setStatus(err.message,"danger")}};
 const dualTargets=["metrics","bars","summary","unitTable","rbd","rbdTable","altTable","poissonUTable","poissonCTable","poissonCDist","mttrTable","dispTable","dispState"];
 // En Resumen ejecutivo, explicar la misión al pasar el cursor, sin modificar resultados.
 function addSummaryMissionTooltips(index){
@@ -1084,7 +1061,8 @@ function exportWorkbookWithFormulas(){
  const rawrows=sortMovementRecords([...analysed]).map(r=>[...INPUT.map(k=>k==="Duración"?r._effectiveDuration:k==="Fecha fin / corte"&&Number.isFinite(r._eventEnd)?new Date(r._eventEnd):r[k]),...r._derived.map((v,i)=>i===6&&v?dateNum(v):v)]);
  // La duración (E) y las columnas de diagnóstico (T:AC) conservan el análisis original;
  // las hojas matemáticas se recalculan con fórmulas que consultan estos movimientos.
- const movementSheet=P('RevisarMovimientoGeneradores',[...INPUT,...EXTRA],rawrows);
+ const movementSheet=P('RevisarMovimientoGeneradores',[...INPUT,...EXTRA,'Unidad identificada'],rawrows.map(row=>[...row,unitIdentity(row[5])]));
+ movementSheet['!cols'][29]={wch:20,hidden:true};
  const duplicateRowsExcel=duplicateGroups(analysed);
  const duplicateFill={patternType:'solid',fgColor:{rgb:'FFE0D6'}};
  for(let i=0;i<analysed.length;i++)if(duplicateRowsExcel.has(analysed[i]._row)){
@@ -1099,7 +1077,7 @@ function exportWorkbookWithFormulas(){
  const boundaryColor={patternType:'solid',fgColor:{rgb:'E9F4F7'}};
  const borderColor={style:'thin',color:{rgb:'8FBCC8'}};
  for(let i=1;i<analysed.length;i++){
-  if(String(analysed[i].Unidad??'').trim()===String(analysed[i-1].Unidad??'').trim()||duplicateRowsExcel.has(analysed[i]._row))continue;
+  if(sameMovementUnit(analysed[i],analysed[i-1])||duplicateRowsExcel.has(analysed[i]._row))continue;
   for(let j=0;j<INPUT.length+EXTRA.length;j++){
    const addr=XLSX.utils.encode_cell({r:i+1,c:j});
    const cell=movementSheet[addr]||(movementSheet[addr]={t:'s',v:''});
@@ -1118,10 +1096,10 @@ function exportWorkbookWithFormulas(){
  formatMovementDates(movementSheet,rawrows.length);
  const nr=units.length;
  const rows=units.map((u,i)=>{const r=i+2,ur=`$A${r}`,cr=`$C${r}`,dr=`$D${r}`,er=`$E${r}`,fr=`$F${r}`,gr=`$G${r}`,hr=`$H${r}`,ir=`$I${r}`,jr=`$J${r}`;
- return [u.name,F(`SUMIFS(${ref('E')},${ref('F')},${ur},${ref('G')},"Servicio",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('F')},${ur},${ref('G')},"Reserva",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('F')},${ur},${ref('G')},"Derrateo",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('F')},${ur},${ref('T')},"Sí")`),F(`COUNTIFS(${ref('F')},${ur},${ref('U')},"Sí")`),F(`IFERROR(${fr}/${er},0)`),F(`IF(${gr}=0,"",1/${gr})`),F('$U$2'),F(`EXP(-${gr}*${ir})`)];});
+ return [u.name,F(`SUMIFS(${ref('E')},${ref('AD')},${ur},${ref('G')},"Servicio",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('AD')},${ur},${ref('G')},"Reserva",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('AD')},${ur},${ref('G')},"Derrateo",${ref('T')},"Sí")`),F(`SUMIFS(${ref('E')},${ref('AD')},${ur},${ref('T')},"Sí")`),F(`COUNTIFS(${ref('AD')},${ur},${ref('U')},"Sí")`),F(`IFERROR(${fr}/${er},0)`),F(`IF(${gr}=0,"",1/${gr})`),F('$U$2'),F(`EXP(-${gr}*${ir})`)];});
  let ws=P('Cálculo confiabilidad',['Unidad','Horas servicio','Horas reserva','Horas derrateo','Exposición h','Fallas propias','λ (1/h)','MTBF (h)','Misión 1 (h)','R(t) misión 1','Capacidad (MW)'],rows);ws['U2']={t:'n',v:t};ws['U1']={t:'s',v:'Misión 1 (h)'};if(mission2!==null){ws['V1']={t:'s',v:'Misión 2 (h)'};ws['V2']={t:'n',v:mission2};ws['O1']={t:'s',v:'R(t) misión 2'};for(let i=0;i<nr;i++){let r=i+2;ws[`O${r}`]=F(`EXP(-G${r}*$V$2)`)}}
  for(let i=0;i<nr;i++){const r=i+2;ws[`K${r}`]={t:'n',v:rbdCatalogMW(units,$('central').value)[i]??0};/* La reparabilidad se presenta exclusivamente en la hoja MTTR y Reparabilidad. */}
- const mtrows=units.map((u,i)=>{let r=i+2;return [F(`${calc}!A${r}`),F(`COUNTIFS(${ref('F')},A${r},${ref('U')},"Sí")`),F(`COUNTIFS(${ref('F')},A${r},${ref('U')},"Sí",${ref('Z')},">0")`),F(`B${r}-C${r}`),F(`IFERROR(AVERAGEIFS(${ref('AC')},${ref('F')},A${r},${ref('U')},"Sí",${ref('AC')},">=0"),"")`),F(`IFERROR(1/E${r},"")`),F(`IFERROR(1-EXP(-F${r}*${calc}!$U$2),"")`),u.open?'Provisional':'Cerrado',F(`SUMIFS(${ref('AC')},${ref('F')},A${r},${ref('U')},"Sí",${ref('Z')},">0")`)];});
+ const mtrows=units.map((u,i)=>{let r=i+2;return [F(`${calc}!A${r}`),F(`COUNTIFS(${ref('AD')},A${r},${ref('U')},"Sí")`),F(`COUNTIFS(${ref('AD')},A${r},${ref('U')},"Sí",${ref('Z')},">0")`),F(`B${r}-C${r}`),F(`IFERROR(AVERAGEIFS(${ref('AC')},${ref('AD')},A${r},${ref('U')},"Sí",${ref('AC')},">=0"),"")`),F(`IFERROR(1/E${r},"")`),F(`IFERROR(1-EXP(-F${r}*${calc}!$U$2),"")`),u.open?'Provisional':'Cerrado',F(`SUMIFS(${ref('AC')},${ref('AD')},A${r},${ref('U')},"Sí",${ref('Z')},">0")`)];});
  mtrows.push(["TOTAL CENTRAL",F(`SUM(B2:B${nr+1})`),F(`SUM(C2:C${nr+1})`),F(`SUM(D2:D${nr+1})`),null,null,null,"Suma de unidades",F(`SUM(I2:I${nr+1})`)]);
  P('MTTR y Reparabilidad',['Unidad','Fallas propias (total)','Cerradas (de fallas propias)','Abiertas (de fallas propias)','MTTR h','μ (1/h)','Reparabilidad F(t)','Estado','Σ T recup. cerrados (h)'],mtrows);
  const ar=units.map((u,i)=>{let r=i+2;return [F(`${calc}!A${r}`),F(`${calc}!G${r}`),F(`${mt}!E${r}`),F(`${mt}!F${r}`),F(`IFERROR(D${r}/(B${r}+D${r}),"")`),F(`IF(E${r}="","",1-E${r})`)]});
@@ -1310,11 +1288,11 @@ function exportWorkbookWithFormulas(){
  ['Movimientos · Duración (E)','C (Fecha Hora), D (Fecha fin / corte)','=(D-C)*24; horas del movimiento'],
  ['Movimientos · Recuperación (Z)','Análisis cronológico de movimientos por unidad','Fecha detectada por estado de recuperación; dato de entrada del cálculo, no fórmula'],
  ['Movimientos · Tiempo recuperación (AC)','C (inicio), Z (recuperación), D (fecha fin / corte), U e Y','=(SI hay recuperación, Z, corte)-C; solo fallas propias que entran MTTR'],
- ['Cálculo confiabilidad · Exposición (E)','Movimientos E, F, T','SUMAR.SI.CONJUNTO de horas por unidad con exposición Sí'],
- ['Cálculo confiabilidad · Fallas (F)','Movimientos F, U','CONTAR.SI.CONJUNTO de fallas propias por unidad'],
+ ['Cálculo confiabilidad · Exposición (E)','Movimientos E, AD, T','SUMAR.SI.CONJUNTO de horas por unidad con exposición Sí'],
+ ['Cálculo confiabilidad · Fallas (F)','Movimientos AD, U','CONTAR.SI.CONJUNTO de fallas propias por unidad'],
  ['Cálculo confiabilidad · λ (G)','Fallas F, Exposición E','=F/E'],
  ['Cálculo confiabilidad · R(t) (J/Q/R)','λ G, misión M2/N2','=EXP(-λ*t)'],
- ['MTTR y Reparabilidad · MTTR (E)','Movimientos AC, F, U, Y','PROMEDIO.SI.CONJUNTO de tiempos de recuperación de fallas propias'],
+ ['MTTR y Reparabilidad · MTTR (E)','Movimientos AC, AD, U, Y','PROMEDIO.SI.CONJUNTO de tiempos de recuperación de fallas propias'],
  ['MTTR y Reparabilidad · μ (F)','MTTR E','=1/MTTR'],
  ['Disponibilidad Central · A (E)','λ B, μ D','=μ/(λ+μ)'],
  ['RBD · probabilidades','Cálculo confiabilidad J/O y etapas previas','Recurrencia Poisson-binomial; cada celda depende de la etapa anterior'],
@@ -1994,10 +1972,10 @@ function exportWorkbookHTMLMirror(){
    const service=col(/^horas servicio/),reserve=col(/^horas reserva/),derate=col(/^horas derrateo/);
    const movementEnd=firstResult.analysed.length+1;
    const movementRange=c=>`${movesRef}$${c}$2:$${c}$${movementEnd}`;
-   const sumExposure=(state)=>`SUMIFS(${movementRange('E')},${movementRange('F')},${letter(unitCol)}${r+1},${movementRange('G')},"${state}",${movementRange('T')},"Sí")`;
+   const sumExposure=(state)=>`SUMIFS(${movementRange('E')},${movementRange('AD')},${letter(unitCol)}${r+1},${movementRange('G')},"${state}",${movementRange('T')},"Sí")`;
    for(const [c,state] of [[service,'Servicio'],[reserve,'Reserva'],[derate,'Derrateo']])if(c>=0&&isNum(r,c))set(r,c,sumExposure(state));
-   if(exposure>=0&&isNum(r,exposure))set(r,exposure,`SUMIFS(${movementRange('E')},${movementRange('F')},${letter(unitCol)}${r+1},${movementRange('T')},"Sí")`);
-   if(fail>=0&&isNum(r,fail))set(r,fail,`COUNTIFS(${movementRange('F')},${letter(unitCol)}${r+1},${movementRange('U')},"Sí")`);
+   if(exposure>=0&&isNum(r,exposure))set(r,exposure,`SUMIFS(${movementRange('E')},${movementRange('AD')},${letter(unitCol)}${r+1},${movementRange('T')},"Sí")`);
+   if(fail>=0&&isNum(r,fail))set(r,fail,`COUNTIFS(${movementRange('AD')},${letter(unitCol)}${r+1},${movementRange('U')},"Sí")`);
    if(lambda>=0&&fail>=0&&exposure>=0&&isNum(r,lambda))set(r,lambda,`IFERROR(${letter(fail)}${r+1}/${letter(exposure)}${r+1},0)`);
    if(mtbf>=0&&lambda>=0&&isNum(r,mtbf))set(r,mtbf,`IF(${letter(lambda)}${r+1}=0,"",1/${letter(lambda)}${r+1})`);
    const mttr=col(/^mttr/),mu=col(/^μ/,/^tasa de reparaci[oó]n/),availability=col(/^disponibilidad a/,/^disponibilidad \(a\)/),unavail=col(/^indisponibilidad q/);
@@ -2042,7 +2020,7 @@ $('export').onclick=()=>{try{exportWorkbookWithFormulas()}catch(err){console.err
 /* Catálogo de capacidades: no altera raw, current, result ni novedades. */
 const CATALOG_INITIAL=[{"id":"c1","central":"América","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.41,"unidades":[{"id":"u1","nombre":"U1","cen":0.41}],"referencia":"0,41"},{"id":"c2","central":"Autog ptar bello","empresa":"AGUAS","tecnologia":"Térmica","tipo":"Menor","cenTotal":5.0,"unidades":[{"id":"u1","nombre":"U1","cen":null},{"id":"u2","nombre":"U2","cen":null},{"id":"u3","nombre":"U3","cen":null},{"id":"u4","nombre":"U4","cen":null},{"id":"u5","nombre":"U5","cen":null},{"id":"u6","nombre":"U6","cen":null},{"id":"u7","nombre":"U7","cen":null}],"referencia":"-"},{"id":"c3","central":"Ayurá","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":16.7,"unidades":[{"id":"u1","nombre":"U1","cen":18.0}],"referencia":"18"},{"id":"c4","central":"Bello","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.35,"unidades":[{"id":"u1","nombre":"U1","cen":0.35}],"referencia":"0,35"},{"id":"c5","central":"Bonyic","empresa":"HET","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":31.8,"unidades":[{"id":"u1","nombre":"U1","cen":10.88},{"id":"u2","nombre":"U2","cen":10.88},{"id":"u3","nombre":"U3","cen":10.88}],"referencia":"10,88"},{"id":"c6","central":"Campestre","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.87,"unidades":[{"id":"u1","nombre":"U1","cen":0.87}],"referencia":"0,87"},{"id":"c7","central":"Caracolí","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":3.75,"unidades":[{"id":"u1","nombre":"U1","cen":3.75}],"referencia":"3,75"},{"id":"c8","central":"Cascada","empresa":"ESSA","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":3.0,"unidades":[{"id":"u1","nombre":"U1","cen":0.35},{"id":"u2","nombre":"U2","cen":0.24},{"id":"u3","nombre":"U3","cen":0.22},{"id":"u4","nombre":"U4","cen":1.1},{"id":"u5","nombre":"U5","cen":1.1}],"referencia":"1x0.35+1x0.24+1x0.22+2x1.1"},{"id":"c9","central":"Dorada","empresa":"CHEC","tecnologia":"Térmica","tipo":"Mayor","cenTotal":50.0,"unidades":[{"id":"u1","nombre":"U1","cen":51.0}],"referencia":"51"},{"id":"c10","central":"Esmeralda","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":30.0,"unidades":[{"id":"u1","nombre":"U1","cen":15.0},{"id":"u2","nombre":"U2","cen":15.0}],"referencia":"15"},{"id":"c11","central":"Guacaica","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.86,"unidades":[{"id":"u1","nombre":"U1","cen":0.86}],"referencia":"0,86"},{"id":"c12","central":"Guadalupe 3","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":270.0,"unidades":[{"id":"u1","nombre":"U1","cen":45.0},{"id":"u2","nombre":"U2","cen":45.0},{"id":"u3","nombre":"U3","cen":45.0},{"id":"u4","nombre":"U4","cen":45.0},{"id":"u5","nombre":"U5","cen":45.0},{"id":"u6","nombre":"U6","cen":45.0}],"referencia":"45"},{"id":"c13","central":"Guadalupe 4","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":202.0,"unidades":[{"id":"u1","nombre":"U1","cen":75.0},{"id":"u2","nombre":"U2","cen":75.0},{"id":"u3","nombre":"U3","cen":75.0}],"referencia":"75"},{"id":"c14","central":"Guatapé","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":560.0,"unidades":[{"id":"u1","nombre":"U1","cen":70.0},{"id":"u2","nombre":"U2","cen":70.0},{"id":"u3","nombre":"U3","cen":70.0},{"id":"u4","nombre":"U4","cen":70.0},{"id":"u5","nombre":"U5","cen":70.0},{"id":"u6","nombre":"U6","cen":70.0},{"id":"u7","nombre":"U7","cen":70.0},{"id":"u8","nombre":"U8","cen":70.0}],"referencia":"70"},{"id":"c15","central":"Ínsula","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":19.0,"unidades":[{"id":"u1","nombre":"U1","cen":6.0},{"id":"u2","nombre":"U2","cen":6.0},{"id":"u3","nombre":"U3","cen":7.0}],"referencia":"2 x 6 + 1 x 7"},{"id":"c16","central":"Intermedia","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.96,"unidades":[{"id":"u1","nombre":"U1","cen":0.96}],"referencia":"0,96"},{"id":"c17","central":"Ituango","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":1200.0,"unidades":[{"id":"u1","nombre":"U1","cen":null},{"id":"u2","nombre":"U2","cen":null},{"id":"u3","nombre":"U3","cen":null},{"id":"u4","nombre":"U4","cen":null}],"referencia":"-"},{"id":"c18","central":"La Herradura","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":19.8,"unidades":[{"id":"u1","nombre":"U1","cen":9.9},{"id":"u2","nombre":"U2","cen":9.9}],"referencia":"9,9"},{"id":"c19","central":"La Sierra","empresa":"EPM","tecnologia":"Térmica","tipo":"Mayor","cenTotal":352.0,"unidades":[{"id":"u1","nombre":"U1","cen":138.0},{"id":"u2","nombre":"U2","cen":138.0},{"id":"u3","nombre":"U3","cen":152.0}],"referencia":"2 x 138 + 1 x 152"},{"id":"c20","central":"La Tasajera","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":306.0,"unidades":[{"id":"u1","nombre":"U1","cen":102.0},{"id":"u2","nombre":"U2","cen":102.0},{"id":"u3","nombre":"U3","cen":102.0}],"referencia":"102"},{"id":"c21","central":"La Vuelta","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":11.6,"unidades":[{"id":"u1","nombre":"U1","cen":11.6}],"referencia":"11,6"},{"id":"c22","central":"Manantiales","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":3.15,"unidades":[{"id":"u1","nombre":"U1","cen":3.15}],"referencia":"3,15"},{"id":"c23","central":"Municipal","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":1.4,"unidades":[{"id":"u1","nombre":"U1","cen":0.7},{"id":"u2","nombre":"U2","cen":0.7}],"referencia":"0,7"},{"id":"c24","central":"Niquía","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":19.0,"unidades":[{"id":"u1","nombre":"U1","cen":19.0}],"referencia":"19"},{"id":"c25","central":"Nutibara","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.75,"unidades":[{"id":"u1","nombre":"U1","cen":0.75}],"referencia":"0,75"},{"id":"c26","central":"Pajarito 1","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":4.9,"unidades":[{"id":"u1","nombre":"U1","cen":4.9}],"referencia":"4,9"},{"id":"c27","central":"Pajarito 2","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":8.3,"unidades":[{"id":"u1","nombre":"U1","cen":8.3}],"referencia":"8,3"},{"id":"c28","central":"Palmas","empresa":"ESSA","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":15.0,"unidades":[{"id":"u1","nombre":"U1","cen":3.75},{"id":"u2","nombre":"U2","cen":3.75},{"id":"u3","nombre":"U3","cen":3.75},{"id":"u4","nombre":"U4","cen":3.75}],"referencia":"3,75"},{"id":"c29","central":"PCH Porce 3","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":1.8,"unidades":[{"id":"u1","nombre":"U1","cen":1.8}],"referencia":"1,8"},{"id":"c30","central":"Playas","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":207.0,"unidades":[{"id":"u1","nombre":"U1","cen":69.0},{"id":"u2","nombre":"U2","cen":69.0},{"id":"u3","nombre":"U3","cen":69.0}],"referencia":"69"},{"id":"c31","central":"Porce 2","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":405.0,"unidades":[{"id":"u1","nombre":"U1","cen":135.0},{"id":"u2","nombre":"U2","cen":135.0},{"id":"u3","nombre":"U3","cen":135.0}],"referencia":"135"},{"id":"c32","central":"Porce 3","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":700.0,"unidades":[{"id":"u1","nombre":"U1","cen":180.0},{"id":"u2","nombre":"U2","cen":180.0},{"id":"u3","nombre":"U3","cen":180.0},{"id":"u4","nombre":"U4","cen":190.0}],"referencia":"3 x 180 + 1 x 190"},{"id":"c33","central":"Riogrande","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":19.0,"unidades":[{"id":"u1","nombre":"U1","cen":19.0}],"referencia":"19"},{"id":"c34","central":"Riogrande Aux","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":0.3,"unidades":[{"id":"u1","nombre":"U1","cen":0.3}],"referencia":"0,3"},{"id":"c35","central":"San Francisco","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":135.0,"unidades":[{"id":"u1","nombre":"U1","cen":45.0},{"id":"u2","nombre":"U2","cen":45.0},{"id":"u3","nombre":"U3","cen":45.0}],"referencia":"45"},{"id":"c36","central":"Sancancio","empresa":"CHEC","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":2.0,"unidades":[{"id":"u1","nombre":"U1","cen":1.0},{"id":"u2","nombre":"U2","cen":1.0}],"referencia":"1"},{"id":"c37","central":"Sonsón 1","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":8.5,"unidades":[{"id":"u1","nombre":"U1","cen":5.0},{"id":"u2","nombre":"U2","cen":3.5}],"referencia":"1 X 5.0 + 1 X 3.5"},{"id":"c38","central":"Sonsón 2","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":10.0,"unidades":[{"id":"u1","nombre":"U1","cen":10.0}],"referencia":"10"},{"id":"c39","central":"Támesis","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Menor","cenTotal":1.0,"unidades":[{"id":"u1","nombre":"U1","cen":0.5},{"id":"u2","nombre":"U2","cen":0.5}],"referencia":"0,5"},{"id":"c40","central":"Tepuy","empresa":"EPM","tecnologia":"Solar","tipo":"Mayor","cenTotal":83.0,"unidades":[{"id":"u1","nombre":"U1","cen":null}],"referencia":"-"},{"id":"c41","central":"Troneras","empresa":"EPM","tecnologia":"Hidráulica","tipo":"Mayor","cenTotal":40.0,"unidades":[{"id":"u1","nombre":"U1","cen":21.0},{"id":"u2","nombre":"U2","cen":21.0}],"referencia":"21"}];
 function catalogNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')}
-function catalogUnitNumber(v){const m=String(v??'').match(/(?:unidad\s*(?:generadora)?|u)\s*(\d+)\b/i);return m?Number(m[1]):null}
+function catalogUnitNumber(v){return unitNumber(v)}
 const CATALOG_STORAGE_KEY='dashboard-generacion-catalogo-cen-v1';
 function catalogStored(){try{const v=JSON.parse(localStorage.getItem(CATALOG_STORAGE_KEY));return Array.isArray(v)&&v.length?v:null}catch(e){return null}}
 let catalog=catalogStored()||JSON.parse(JSON.stringify(CATALOG_INITIAL)),catalogSelected=catalog[0]?.id||null;
@@ -2611,7 +2589,7 @@ function calcHistorical(){
  const outsideByUnit=new Map();
  if(periodo!=='custom'){
   for(const r of records){
-   const name=String(r.Unidad||'').trim();
+   const name=unitIdentity(r.Unidad);
    if(!name)continue;
    const start=getD(r['Fecha Hora'],0);
    const end=getD(r['Fecha fin / corte'],0);
@@ -2622,7 +2600,7 @@ function calcHistorical(){
  }
  const full=calculate(records,(to-from)/3600000);
  const T=(to-from)/3600000;
- const grouped=new Map();for(const r of full.analysed){const name=String(r.Unidad||'').trim();if(!name)continue;if(!grouped.has(name))grouped.set(name,[]);grouped.get(name).push(r)}
+ const grouped=new Map();for(const r of full.analysed){const name=unitIdentity(r.Unidad);if(!name)continue;if(!grouped.has(name))grouped.set(name,[]);grouped.get(name).push(r)}
  // Cada unidad se procesa por separado. No se exige cobertura mensual o semestral completa.
  const units=[...grouped].map(([name,ev])=>{
   let exposure=0,failures=0,repairs=[],closed=0,opened=0,activeEvents=0,forcedHours=0,forcedIntervals=[];
@@ -3090,6 +3068,29 @@ document.getElementById('histExport').onclick=()=>{
   saveReliabilityWorkbook(wb,`Confiabilidad_Real_${safe}_${start.replace(/\//g,'-')}_${end.replace(/\//g,'-')}.xlsx`);
  }catch(err){console.error('Error exportación histórica',err);alert('No fue posible exportar el análisis real: '+err.message);}
 };
+
+const v76Ids=[...new Set([...dualTargets,'ident','movCount','movtable','movEditStatus','rbdDiagramInfo','rbdDiagramVisual','rbdDiagramDetail','novTable','poissonDist','poissonSelect','execResultados','execAviso','histAviso','histCentral','histMttr','histRelUnits','histRelCentral','histCentralPeriod','histMttrPeriod','histRelUnitsPeriod','histRelCentralPeriod'])];
+const v76Initial=new Map(v76Ids.filter(id=>$(id)).map(id=>[id,$(id).innerHTML]));
+function clearV76Data(ask=true){
+ if(ask&&!confirm('¿Borrar todos los movimientos cargados y los resultados de confiabilidad probabilística y real? Ambos módulos comparten el mismo archivo. No se elimina el Excel original.'))return;
+ if(ask)loadGeneration++;
+ raw=[];current=[];result=null;resultsByMission={};histData=null;fileName='';mission=0;mission2=null;
+ pendingMovEdits.clear();pendingMovDeletes.clear();sensitivityEN.clear();sensPlotPrefs.clear();headerFilters.movimientos={};headerFilters.novedades={};alt2MaxK=null;alt2MissionKey='';
+ for(const [id,html] of v76Initial)$(id).innerHTML=html;
+ $('file').value='';$('central').innerHTML='<option value="">Sin datos</option>';$('central').disabled=true;$('export').disabled=true;
+ $('badge').textContent='Sin datos cargados';$('subtitle').textContent='Cargue los movimientos para comenzar el análisis';
+ $('eventFilter').value='';$('poissonSelect').onchange=null; if($('subtitle').dataset.originalText)$('subtitle').dataset.originalText='Cargue los movimientos para comenzar el análisis';
+ if($('rbdOverlay')){$('rbdOverlay').classList.remove('open');$('rbdOverlay').setAttribute('aria-hidden','true');}
+ setStatus('Información eliminada. Cargue un nuevo archivo de movimientos.','good');refreshIcons();
+}
+clearLoadedDataInternal=clearV76Data;
+const v76Clear=document.createElement('button');v76Clear.type='button';v76Clear.id='clearLoadedData';v76Clear.className='btn';v76Clear.style.cssText='color:#b42318;background:#fff;border:1px solid #b42318;white-space:nowrap;';v76Clear.innerHTML='<i data-lucide="trash-2"></i> Borrar datos';v76Clear.onclick=()=>clearV76Data();
+const v76Version=document.createElement('span');v76Version.className='pill';v76Version.textContent='V83 · 01/12/2026';$('badge').before(v76Version); const welcomeVersion=v76Version.cloneNode(true); $('welcomeUploadAction').parentElement.before(welcomeVersion);
+const v76Activate=activate;
+function v76PlaceControls(){const host=mode==='inicio'?$('welcomeUploadAction'):toolbar;host.prepend($('uploadControl'),v76Clear); $('welcomeUploadAction').style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';$('uploadControl').style.display='inline-flex';v76Clear.style.display='inline-flex';$('status').style.display='block';const central=$('central').closest('label');if(central)central.style.display='';refreshIcons();}
+activate=function(id){v76Activate(id);v76PlaceControls();};
+nav.querySelectorAll('.nav').forEach(b=>b.onclick=()=>activate(b.dataset.id));v76PlaceControls();
+
 })();
 </script><script id="sampleRefLogic">(function(){'use strict';
 const root=document.getElementById('sampleRefCalculator');if(!root)return;
@@ -3110,4 +3111,5 @@ results.hidden=false;
 });
 })();</script>
 <script id="sampleRefHelpTouch">document.querySelectorAll('.sample-ref .sr-help').forEach(function(el){el.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();el.focus();});el.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();el.focus();}});});</script>
+
 </body></html>
